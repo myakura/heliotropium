@@ -147,4 +147,4 @@ For now Heliotropium:
 - Only processes page content locally
 - Does not collect or transmit any personal data
 - Does not track browsing history
-- Only requests minimal permissions (`tabs` for managing browser action)
+- Requests `tabs` and `scripting`, plus `http://*/*` and `https://*/*` host permissions so it can read dates from any page and inject its content script on demand
