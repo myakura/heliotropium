@@ -6,12 +6,13 @@
  * @returns {boolean}
  */
 function isJsonLdArticle(object) {
+	if (!object || typeof object !== 'object') return false;
 	const ARTICLE_TYPES = ['Article', 'BlogPosting', 'WebPage'];
-	const type = object?.['@type'];
+	const type = object['@type'];
 	if (Array.isArray(type)) {
-		return type.some((t) => ARTICLE_TYPES.some((suffix) => t.endsWith(suffix)));
+		return type.some((t) => typeof t === 'string' && ARTICLE_TYPES.some((suffix) => t.endsWith(suffix)));
 	}
-	return ARTICLE_TYPES.some((suffix) => type?.endsWith(suffix));
+	return typeof type === 'string' && ARTICLE_TYPES.some((suffix) => type.endsWith(suffix));
 }
 
 /**
@@ -20,8 +21,9 @@ function isJsonLdArticle(object) {
  * @returns {boolean}
  */
 function hasJsonLdDateProperty(object) {
+	if (!object || typeof object !== 'object') return false;
 	const DATE_PROPERTIES = ['datePublished'];
-	return DATE_PROPERTIES.some((property) => property in object);
+	return DATE_PROPERTIES.some((property) => typeof object[property] === 'string' && object[property].trim() !== '');
 }
 
 /**
@@ -48,16 +50,16 @@ function parseJsonLdScript(script) {
  * @returns {string|null}
  */
 function findDateInJsonLdData(data) {
-	if (!data) return null;
+	if (!data || typeof data !== 'object') return null;
 
 	// { "@type": "Article", "datePublished": "..." }
 	if (isJsonLdArticle(data) && hasJsonLdDateProperty(data)) {
-		return data.datePublished;
+		return data.datePublished.trim();
 	}
 
 	// YouTube: { "@type": "VideoObject", "uploadDate": "..." }
-	if (data?.['@type'] === 'VideoObject') {
-		return data.uploadDate;
+	if (data?.['@type'] === 'VideoObject' && typeof data.uploadDate === 'string' && data.uploadDate.trim() !== '') {
+		return data.uploadDate.trim();
 	}
 
 	return null;
@@ -222,9 +224,14 @@ function findDate() {
 	];
 
 	for (const finder of finders) {
-		const dateString = finder();
-		if (dateString) {
-			return dateString;
+		try {
+			const dateString = finder();
+			if (dateString) {
+				return dateString;
+			}
+		}
+		catch (error) {
+			console.warn('heliotropium: finder failed.', error);
 		}
 	}
 	return null;
@@ -269,4 +276,7 @@ function handleGetDate(message, sender, sendResponse) {
 	sendResponse(response);
 }
 
-chrome.runtime.onMessage.addListener(handleGetDate);
+if (!globalThis.__heliotropiumContentLoaded) {
+	globalThis.__heliotropiumContentLoaded = true;
+	chrome.runtime.onMessage.addListener(handleGetDate);
+}

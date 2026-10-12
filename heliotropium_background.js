@@ -204,11 +204,23 @@ function parseDate(dateString) {
 		const match = pattern.exec(dateString);
 		if (match?.groups) {
 			const { year, month, day } = match.groups;
-			return {
-				year,
-				month: months[month?.toLowerCase()] || month.padStart(2, '0'),
-				day: day.padStart(2, '0'),
-			};
+			const normalizedMonth = months[month?.toLowerCase()] || month.padStart(2, '0');
+			const normalizedDay = day.padStart(2, '0');
+			const y = Number(year);
+			const m = Number(normalizedMonth);
+			const d = Number(normalizedDay);
+			const utcDate = new Date(Date.UTC(y, m - 1, d));
+			if (
+				utcDate.getUTCFullYear() === y &&
+				utcDate.getUTCMonth() === m - 1 &&
+				utcDate.getUTCDate() === d
+			) {
+				return {
+					year,
+					month: normalizedMonth,
+					day: normalizedDay,
+				};
+			}
 		}
 	}
 
@@ -365,25 +377,6 @@ async function handleTabEvent(tabId) {
 	}
 }
 
-/**
- * Handles date data received directly from content script message.
- * @param {number} tabId
- * @param {string} url
- * @param {string} title
- * @param {string} dateString
- */
-function handleContentScriptMessage(tabId, url, title, dateString) {
-	if (!dateString) {
-		clearTabData(tabId);
-		return;
-	}
-
-	const date = parseDate(dateString);
-	const data = { url, title, dateString, date };
-	setTabData(tabId, url, data);
-}
-
-
 // ============================================================================
 // Event listeners
 // ============================================================================
@@ -397,20 +390,12 @@ chrome.tabs.onUpdated.addListener(async (tabId, changeInfo) => {
 		await handleTabEvent(tabId);
 	}
 	else if (changeInfo.status === 'loading') {
+		const previousUrl = tabUrlMap.get(tabId);
+		if (previousUrl) {
+			urlDateCache.delete(previousUrl);
+		}
 		clearTabData(tabId);
 	}
-});
-
-chrome.runtime.onMessage.addListener((message, sender) => {
-	if (!sender.tab) {
-		console.log('No tab information in sender.');
-		return;
-	}
-
-	const { id: tabId, url, title } = sender.tab;
-	console.log('Received message from tab', tabId, url, '\n', message);
-
-	handleContentScriptMessage(tabId, url, title || 'Untitled', message.dateString);
 });
 
 
@@ -460,6 +445,11 @@ async function getDatesFromTabs(tabIds) {
 }
 
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+	if (!message || typeof message !== 'object') {
+		sendResponse({ error: 'Invalid request: missing or invalid tabIds.' });
+		return false;
+	}
+
 	const { action, tabIds } = message;
 
 	if (action === 'get-dates' && Array.isArray(tabIds) && tabIds.length > 0) {
@@ -482,4 +472,5 @@ chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => 
 	}
 
 	sendResponse({ error: 'Invalid request: missing or invalid tabIds.' });
+	return false;
 });

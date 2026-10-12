@@ -1,7 +1,7 @@
 {
 	"manifest_version": 3,
 	"name": "Heliotropium",
-	"version": "0.28.1",
+	"version": "0.28.2",
 	"description": "Check out the date of the page",
 	"icons": {
 		"48": "icons/icon_gray.png",
@@ -53,7 +53,10 @@
 	"browser_specific_settings": {
 		"gecko": {
 			"id": "{a3d35f84-d68a-456c-8e85-55a25306f580}",
-			"strict_min_version": "121.0"
+			"strict_min_version": "140.0",
+			"data_collection_permissions": {
+				"required": ["none"]
+			}
 		}
 	}
 }
