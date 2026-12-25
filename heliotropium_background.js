@@ -97,11 +97,12 @@ chrome.tabs.onRemoved.addListener((tabId) => {
 // ============================================================================
 
 /**
- * Updates the action button based on stored tab data.
+ * Updates the action button based on stored tab data (or an explicit entry).
  * @param {number} tabId
+ * @param {DateCacheEntry} [overrideData]
  */
-async function updateActionForTab(tabId) {
-	const data = getTabData(tabId);
+async function updateActionForTab(tabId, overrideData) {
+	const data = overrideData ?? getTabData(tabId);
 
 	if (!data?.date) {
 		await setActionDisabled(tabId);
@@ -268,7 +269,7 @@ async function isTabReady(tabId, checkActive = true) {
 /**
  * Fetches date information from a tab's content script.
  * @param {number} tabId
- * @returns {Promise<DateCacheEntry | null>}
+ * @returns {Promise<{ entry: DateCacheEntry, cacheable: boolean } | null>}
  */
 async function fetchDateFromTab(tabId) {
 	try {
@@ -286,10 +287,13 @@ async function fetchDateFromTab(tabId) {
 		if (response?.dateString) {
 			console.log('Received response from tab', tabId, '\n', response);
 			return {
-				url: tab.url,
-				title: response.title || tab.title || 'Untitled',
-				dateString: response.dateString,
-				date: parseDate(response.dateString),
+				entry: {
+					url: tab.url,
+					title: response.title || tab.title || 'Untitled',
+					dateString: response.dateString,
+					date: parseDate(response.dateString),
+				},
+				cacheable: response.cacheable !== false,
 			};
 		}
 	}
@@ -348,10 +352,16 @@ async function loadAndStoreTabData(tabId) {
 	}
 
 	// Fetch from content script
-	const data = await fetchDateFromTab(tabId);
+	const fetched = await fetchDateFromTab(tabId);
 
-	if (data) {
-		setTabData(tabId, url, data);
+	if (fetched) {
+		if (fetched.cacheable) {
+			setTabData(tabId, url, fetched.entry);
+		}
+		else {
+			tabUrlMap.set(tabId, normalizeUrl(url));
+			await updateActionForTab(tabId, fetched.entry);
+		}
 	}
 	else {
 		clearTabData(tabId);
@@ -421,15 +431,19 @@ async function getDatesFromTabs(tabIds) {
 				const cached = getCachedData(tab.url);
 				if (cached) {
 					console.log('Cache hit for tab', tabId, { url: tab.url });
+					tabUrlMap.set(tabId, normalizeUrl(tab.url));
 					return { tabId, ...cached };
 				}
 
 				// Fetch from content script
 				if (await isTabReady(tabId, false)) {
-					const data = await fetchDateFromTab(tabId);
-					if (data) {
-						setCachedData(tab.url, data);
-						return { tabId, ...data };
+					const fetched = await fetchDateFromTab(tabId);
+					if (fetched) {
+						tabUrlMap.set(tabId, normalizeUrl(tab.url));
+						if (fetched.cacheable) {
+							setCachedData(tab.url, fetched.entry);
+						}
+						return { tabId, ...fetched.entry };
 					}
 				}
 				return await createEmptyTabData(tabId);

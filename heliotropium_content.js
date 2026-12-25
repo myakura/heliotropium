@@ -173,6 +173,25 @@ function findDateFromElementContent() {
 }
 
 /**
+ * Checks whether the current URL has a non-empty fragment whose target element
+ * is not present in the DOM yet (e.g. a lazy-loaded comment anchor).
+ * @returns {boolean}
+ */
+function hasUnrenderedHashTarget() {
+	const hash = location.hash;
+	if (!hash || hash.length <= 1) return false;
+
+	try {
+		const hashId = hash.substring(1);
+		return !document.querySelector('#' + CSS.escape(hashId));
+	}
+	catch (error) {
+		console.warn(`heliotropium: invalid hash selector "${hash}".`, error);
+		return false;
+	}
+}
+
+/**
  * Searches for a publication date within the element targeted by the URL hash.
  * @returns {string|null}
  */
@@ -271,6 +290,7 @@ function handleGetDate(message, sender, sendResponse) {
 		url: location.href,
 		title: document.title,
 		dateString,
+		cacheable: !hasUnrenderedHashTarget(),
 	};
 	console.log('heliotropium: sending response.', response);
 	sendResponse(response);
