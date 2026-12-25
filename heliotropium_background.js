@@ -286,14 +286,16 @@ async function fetchDateFromTab(tabId) {
 
 		if (response?.dateString) {
 			console.log('Received response from tab', tabId, '\n', response);
+			const responseUrl = typeof response.url === 'string' && response.url ? response.url : tab.url;
+			const urlMatched = normalizeUrl(responseUrl) === normalizeUrl(tab.url);
 			return {
 				entry: {
-					url: tab.url,
+					url: responseUrl,
 					title: response.title || tab.title || 'Untitled',
 					dateString: response.dateString,
 					date: parseDate(response.dateString),
 				},
-				cacheable: response.cacheable !== false,
+				cacheable: response.cacheable !== false && urlMatched,
 			};
 		}
 	}
@@ -458,33 +460,96 @@ async function getDatesFromTabs(tabIds) {
 	return results.filter(Boolean);
 }
 
+const MAX_EXTERNAL_TAB_IDS = 200;
+
+/** Known Firefox consumer extension IDs (floribundus, laburnum, aggregeata). */
+const ALLOWED_FIREFOX_SENDER_IDS = new Set([
+	'{ea9d3a55-e821-4554-a9ce-e3e93b011b32}',
+	'{c65cc98b-12c6-4bda-b7b6-592b61416849}',
+	'{43d62dad-f3d6-455a-85a8-55112e6aec3c}',
+]);
+
+const CHROME_EXTENSION_ID_PATTERN = /^[a-p]{32}$/;
+
+/**
+ * Checks whether an external message sender is authorized.
+ * Firefox enforces the known consumer allowlist; Chrome requires a valid extension ID
+ * without a web-page `sender.tab` until fixed Chrome consumer IDs are pinned.
+ * @param {chrome.runtime.MessageSender} sender
+ * @returns {boolean}
+ */
+function isAuthorizedExternalSender(sender) {
+	if (!sender || typeof sender.id !== 'string' || !sender.id || sender.tab) {
+		return false;
+	}
+	const isFirefox = typeof navigator !== 'undefined' && navigator.userAgent.includes('Firefox');
+	if (isFirefox) {
+		return ALLOWED_FIREFOX_SENDER_IDS.has(sender.id);
+	}
+	return CHROME_EXTENSION_ID_PATTERN.test(sender.id);
+}
+
+/**
+ * Validates and deduplicates external `tabIds`.
+ * @param {unknown} tabIds
+ * @returns {number[] | null}
+ */
+function validateExternalTabIds(tabIds) {
+	if (!Array.isArray(tabIds) || tabIds.length === 0 || tabIds.length > MAX_EXTERNAL_TAB_IDS) {
+		return null;
+	}
+	const unique = [];
+	const seen = new Set();
+	for (const id of tabIds) {
+		if (!Number.isSafeInteger(id) || id <= 0) {
+			return null;
+		}
+		if (!seen.has(id)) {
+			seen.add(id);
+			unique.push(id);
+		}
+	}
+	return unique;
+}
+
 chrome.runtime.onMessageExternal.addListener((message, sender, sendResponse) => {
+	if (!isAuthorizedExternalSender(sender)) {
+		console.warn('Rejected unauthorized external request from:', sender?.id);
+		sendResponse({ error: 'Unauthorized sender.' });
+		return false;
+	}
+
 	if (!message || typeof message !== 'object') {
-		sendResponse({ error: 'Invalid request: missing or invalid tabIds.' });
+		sendResponse({ error: 'Invalid request: expected an object.' });
 		return false;
 	}
 
 	const { action, tabIds } = message;
-
-	if (action === 'get-dates' && Array.isArray(tabIds) && tabIds.length > 0) {
-		console.log('External extension requested dates for tabs:', tabIds);
-
-		// This needs to be a non-async function
-		// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage#sending_an_asynchronous_response_using_sendresponse
-		getDatesFromTabs(tabIds)
-			.then((results) => {
-				console.log('Sending response back:', { data: results });
-				sendResponse({ data: results });
-			})
-			.catch((error) => {
-				console.error('Error processing external request:', error);
-				sendResponse({ error: 'Internal processing error' });
-			});
-
-		// Return true to keep the message channel open for the asynchronous response.
-		return true;
+	if (action !== 'get-dates') {
+		sendResponse({ error: 'Unsupported action.' });
+		return false;
 	}
 
-	sendResponse({ error: 'Invalid request: missing or invalid tabIds.' });
-	return false;
+	const validatedTabIds = validateExternalTabIds(tabIds);
+	if (!validatedTabIds) {
+		sendResponse({ error: `Invalid request: tabIds must be 1..${MAX_EXTERNAL_TAB_IDS} positive integers.` });
+		return false;
+	}
+
+	console.log('External extension requested dates for tabs:', validatedTabIds);
+
+	// This needs to be a non-async function
+	// https://developer.mozilla.org/en-US/docs/Mozilla/Add-ons/WebExtensions/API/runtime/onMessage#sending_an_asynchronous_response_using_sendresponse
+	getDatesFromTabs(validatedTabIds)
+		.then((results) => {
+			console.log('Sending response back:', { data: results });
+			sendResponse({ data: results });
+		})
+		.catch((error) => {
+			console.error('Error processing external request:', error);
+			sendResponse({ error: 'Internal processing error' });
+		});
+
+	// Return true to keep the message channel open for the asynchronous response.
+	return true;
 });

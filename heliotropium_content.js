@@ -173,21 +173,28 @@ function findDateFromElementContent() {
 }
 
 /**
- * Checks whether the current URL has a non-empty fragment whose target element
- * is not present in the DOM yet (e.g. a lazy-loaded comment anchor).
- * @returns {boolean}
+ * Resolves the DOM element targeted by the current URL hash, decoding percent-encoding.
+ * @returns {Element | null}
  */
-function hasUnrenderedHashTarget() {
+function getHashTargetElement() {
 	const hash = location.hash;
-	if (!hash || hash.length <= 1) return false;
+	if (!hash || hash.length <= 1) return null;
+
+	const rawId = hash.substring(1);
+	let decodedId = rawId;
+	try {
+		decodedId = decodeURIComponent(rawId);
+	}
+	catch {
+		// Keep raw fragment ID if percent-decoding fails.
+	}
 
 	try {
-		const hashId = hash.substring(1);
-		return !document.querySelector('#' + CSS.escape(hashId));
+		return document.querySelector('#' + CSS.escape(decodedId)) || document.getElementById(decodedId);
 	}
 	catch (error) {
 		console.warn(`heliotropium: invalid hash selector "${hash}".`, error);
-		return false;
+		return document.getElementById(decodedId);
 	}
 }
 
@@ -196,21 +203,7 @@ function hasUnrenderedHashTarget() {
  * @returns {string|null}
  */
 function findDateInsideHashTarget() {
-	const hash = location.hash;
-	if (!hash) return null;
-
-	let hashTarget = null;
-	try {
-		// The hash property includes the '#'. We can often use it directly.
-		// To be fully robust against IDs with special characters (e.g., "item.1"),
-		// we escape the ID part (everything after the '#').
-		const hashId = hash.substring(1);
-		if (hashId) {
-			hashTarget = document.querySelector('#' + CSS.escape(hashId));
-		}
-	} catch (error) {
-		console.warn(`heliotropium: invalid hash selector "${hash}".`, error);
-	}
+	const hashTarget = getHashTargetElement();
 	if (!hashTarget) return null;
 
 	const dateElements = [
@@ -232,28 +225,42 @@ function findDateInsideHashTarget() {
 
 /**
  * Attempts to find a publication date using a sequence of extraction methods.
- * @returns {string|null}
+ * @returns {{ dateString: string | null, cacheable: boolean }}
  */
-function findDate() {
-	const finders = [
-		findDateInsideHashTarget,
+function findDateWithMetadata() {
+	const hasHash = Boolean(location.hash && location.hash.length > 1);
+	if (hasHash) {
+		try {
+			const hashDate = findDateInsideHashTarget();
+			if (hashDate) {
+				return { dateString: hashDate, cacheable: true };
+			}
+		}
+		catch (error) {
+			console.warn('heliotropium: hash target finder failed.', error);
+		}
+	}
+
+	const fallbackFinders = [
 		findDateFromJsonLd,
 		findDateFromDateElements,
 		findDateFromElementContent,
 	];
 
-	for (const finder of finders) {
+	for (const finder of fallbackFinders) {
 		try {
 			const dateString = finder();
 			if (dateString) {
-				return dateString;
+				// Do not cache fallback page dates under a #fragment URL when the
+				// fragment target was unrendered or had no date yet.
+				return { dateString, cacheable: !hasHash };
 			}
 		}
 		catch (error) {
 			console.warn('heliotropium: finder failed.', error);
 		}
 	}
-	return null;
+	return { dateString: null, cacheable: false };
 }
 
 /**
@@ -279,7 +286,7 @@ function handleGetDate(message, sender, sendResponse) {
 		return;
 	}
 
-	const dateString = findDate();
+	const { dateString, cacheable } = findDateWithMetadata();
 	if (!dateString) {
 		console.log('heliotropium: no date string found.');
 		sendResponse({ error: 'No date string found' });
@@ -290,7 +297,7 @@ function handleGetDate(message, sender, sendResponse) {
 		url: location.href,
 		title: document.title,
 		dateString,
-		cacheable: !hasUnrenderedHashTarget(),
+		cacheable,
 	};
 	console.log('heliotropium: sending response.', response);
 	sendResponse(response);
